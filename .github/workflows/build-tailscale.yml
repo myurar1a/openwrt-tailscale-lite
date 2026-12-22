@@ -30,8 +30,8 @@ jobs:
         id: define_tags
         run: |
           # --- 追加タグ定義 ---
-          # must
-          TAGS_BASE="osrouter,debug,unixsocketidentity"
+          # must (extra-small baseline + cli as --box equivalent)
+          TAGS_BASE="osrouter,nattraversal,udptransport,cli,debug,unixsocketidentity"
           
           # networks (netstack depends on clientmetrics)
           #TAGS_NET="dns,listenrawdisco,portmapper"
@@ -47,7 +47,7 @@ jobs:
           TAGS_OPT="gro,ipnbus"
           
           # features
-          TAGS_FEAT="advertiseexitnode,advertiseroutes,useexitnode,useroutes"
+          TAGS_FEAT="advertiseexitnode,advertiseroutes,useexitnode,useroutes,exitnodehealth,health,peerapiserver,peerapiclient,c2n"
           
           # utilities (ssh depends on clientmetrics)
           TAGS_UTIL="wakeonlan"
@@ -173,6 +173,27 @@ jobs:
       - name: Install UPX
         run: sudo apt-get install -y upx-ucl
 
+      - name: Validate Build Tags
+        working-directory: tailscale-src
+        env:
+          ALL_TAGS: ${{ needs.init.outputs.build_tags }}
+        run: |
+          # --add は未知タグを無視するため、実在の確認をする
+          KNOWN_TAGS="$(GOOS= GOARCH= go run ./cmd/featuretags --list | awk -F: '{gsub(/ /,"",$1); print $1}')"
+          for tag in $(echo "${ALL_TAGS}" | tr ',' ' '); do
+            echo "${KNOWN_TAGS}" | grep -qx "${tag}" || { echo "::error::Unknown build tag: ${tag}"; exit 1; }
+          done
+          
+          # extra-small + カスタムタグからビルドタグを生成
+          FEATURE_TAGS="$(GOOS= GOARCH= go run ./cmd/featuretags --min --add="${ALL_TAGS}")"
+          for tag in $(echo "${ALL_TAGS}" | tr ',' ' '); do
+            case ",${FEATURE_TAGS}," in
+              *",ts_omit_${tag},"*) echo "::error::Tag unexpectedly omitted: ${tag}"; exit 1 ;;
+            esac
+          done
+          echo "Keep tags: ${ALL_TAGS}"
+          echo "Build tags: ${FEATURE_TAGS}"
+
       - name: Build Lightweight Tailscale
         working-directory: tailscale-src
         env:
@@ -183,13 +204,9 @@ jobs:
           CGO_ENABLED: 0
           ALL_TAGS: ${{ needs.init.outputs.build_tags }}
         run: |
-          # --extra-small オプション処理内の featuretags 実行引数に各タグを追加
-          sed -i "s/--add=osrouter/--add=${ALL_TAGS}/" build_dist.sh
-          grep -q "${ALL_TAGS}" build_dist.sh || { echo "::error::Failed to patch build_dist.sh. '--add=osrouter' not found."; exit 1; }
-          
           chmod +x ./build_dist.sh
           echo "Building tailscale.combined for $GOARCH using build_dist.sh..."
-          ./build_dist.sh --extra-small --box -o ../tailscale.combined ./cmd/tailscaled
+          TAGS="${FEATURE_TAGS}" ./build_dist.sh --strip -o ../tailscale.combined ./cmd/tailscaled
 
       - name: Compress binaries with UPX
         run: |
@@ -379,7 +396,6 @@ jobs:
             Upstream: https://github.com/tailscale/tailscale/releases/tag/${{ needs.init.outputs.version }}
             
             **Build Tags:** `${{ needs.init.outputs.build_tags }}`
-            **Build Flags:** `--extra-small --box`
             **Compression:** `upx --best --lzma`
           files: |
             artifacts/*.ipk
