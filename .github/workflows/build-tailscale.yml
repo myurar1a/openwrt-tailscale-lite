@@ -193,6 +193,7 @@ jobs:
           done
           echo "Keep tags: ${ALL_TAGS}"
           echo "Build tags: ${FEATURE_TAGS}"
+          echo "FEATURE_TAGS=${FEATURE_TAGS}" >> "$GITHUB_ENV"
 
       - name: Build Lightweight Tailscale
         working-directory: tailscale-src
@@ -202,8 +203,8 @@ jobs:
           GOARM: ${{ matrix.goarm }}
           GOMIPS: ${{ matrix.gomips }}
           CGO_ENABLED: 0
-          ALL_TAGS: ${{ needs.init.outputs.build_tags }}
         run: |
+          test -n "${FEATURE_TAGS:-}" || { echo "::error::FEATURE_TAGS is empty"; exit 1; }
           chmod +x ./build_dist.sh
           echo "Building tailscale.combined for $GOARCH using build_dist.sh..."
           TAGS="${FEATURE_TAGS}" ./build_dist.sh --strip -o ../tailscale.combined ./cmd/tailscaled
