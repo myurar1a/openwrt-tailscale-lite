@@ -62,10 +62,9 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_VER: ${{ inputs.force_version }}
+          SKIP_CHECK: ${{ inputs.skip_check }}
         run: |
-          INPUT_VER="${{ inputs.force_version }}"
-          SKIP_CHECK="${{ inputs.skip_check }}"
-          
           # バージョン表記ゆれチェック
           validate_version() {
             [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -93,7 +92,7 @@ jobs:
           fi
 
           # 公式の最新タグを取得
-          LATEST_TAG=$(fetch_latest_tag "tailscale/tailscale")
+          LATEST_TAG=$(fetch_latest_tag "tailscale/tailscale" || true)
           if [ -z "$LATEST_TAG" ]; then
             echo "::error::Failed to fetch upstream latest release."
             exit 1
@@ -103,7 +102,7 @@ jobs:
             exit 1
           }
 
-          MY_LATEST=$(fetch_latest_tag "${{ github.repository }}")
+          MY_LATEST=$(fetch_latest_tag "${{ github.repository }}" || true)
           MY_LATEST="${MY_LATEST:-v0.0.0}"
 
           echo "Upstream: $LATEST_TAG"
