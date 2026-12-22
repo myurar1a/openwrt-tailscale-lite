@@ -60,39 +60,61 @@ jobs:
 
       - name: Check version
         id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # 手動入力がある場合はそちらを優先
           INPUT_VER="${{ inputs.force_version }}"
           SKIP_CHECK="${{ inputs.skip_check }}"
           
+          # バージョン表記ゆれチェック
+          validate_version() {
+            [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          }
+          # 最新バージョン確認
+          fetch_latest_tag() {
+            curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/$1/releases/latest" | jq -r '.tag_name // empty'
+          }
+          # バージョン情報出力
+          output_build() {
+            echo "should_run=true" >> $GITHUB_OUTPUT
+            echo "version=$1" >> $GITHUB_OUTPUT
+          }
+
+          # 手動入力がある場合はそちらを優先
+          if [ -n "$INPUT_VER" ]; then
+            validate_version "$INPUT_VER" || {
+              echo "::error::Invalid version format: $INPUT_VER (expected e.g. v1.106.5)"
+              exit 1
+            }
+            echo "Manual version specified: $INPUT_VER"
+            output_build "$INPUT_VER"
+            exit 0
+          fi
+
           # 公式の最新タグを取得
-          LATEST_TAG=$(curl -sf https://api.github.com/repos/tailscale/tailscale/releases/latest | jq -r .tag_name)
-          if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" = "null" ]; then
+          LATEST_TAG=$(fetch_latest_tag "tailscale/tailscale")
+          if [ -z "$LATEST_TAG" ]; then
             echo "::error::Failed to fetch upstream latest release."
             exit 1
           fi
-          
-          MY_LATEST=$(curl -sf https://api.github.com/repos/${{ github.repository }}/releases/latest | jq -r .tag_name || echo "v0.0.0")
-          if [ "$MY_LATEST" = "null" ]; then
-            MY_LATEST="v0.0.0"
-          fi
-          
+          validate_version "$LATEST_TAG" || {
+            echo "::error::Unexpected upstream tag format: $LATEST_TAG"
+            exit 1
+          }
+
+          MY_LATEST=$(fetch_latest_tag "${{ github.repository }}")
+          MY_LATEST="${MY_LATEST:-v0.0.0}"
+
           echo "Upstream: $LATEST_TAG"
           echo "Current: $MY_LATEST"
-          echo "Input: $INPUT_VER"
-          
-          if [ -n "$INPUT_VER" ]; then
-            echo "Manual version specified."
-            echo "should_run=true" >> $GITHUB_OUTPUT
-            echo "version=$INPUT_VER" >> $GITHUB_OUTPUT
-          elif [ "$SKIP_CHECK" == "true" ]; then
-             echo "Skipping check, forcing build of $LATEST_TAG"
-             echo "should_run=true" >> $GITHUB_OUTPUT
-             echo "version=$LATEST_TAG" >> $GITHUB_OUTPUT
+
+          if [ "$SKIP_CHECK" == "true" ]; then
+            echo "Skipping check, forcing build of $LATEST_TAG"
+            output_build "$LATEST_TAG"
           elif [ "$LATEST_TAG" != "$MY_LATEST" ] || [ "${{ github.event_name }}" == "repository_dispatch" ] || [ "${{ github.event_name }}" == "push" ]; then
             echo "New version, repository_dispatch, or push to develop detected."
-            echo "should_run=true" >> $GITHUB_OUTPUT
-            echo "version=$LATEST_TAG" >> $GITHUB_OUTPUT
+            output_build "$LATEST_TAG"
           else
             echo "Already up to date."
             echo "should_run=false" >> $GITHUB_OUTPUT
